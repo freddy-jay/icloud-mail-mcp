@@ -42,8 +42,11 @@ def test_allowlist_accepts_read_commands(server):
         s.uid_search(["ALL"])
         s.uid_fetch([1], "BODY.PEEK[]")
         FakeIMAP.last.noop()
-    assert commands(server) == ["CAPABILITY", "LOGIN", "LIST", "STATUS", "EXAMINE",
-                                "UID SEARCH", "UID FETCH", "NOOP", "LOGOUT"]
+    sent = commands(server)
+    assert sent[0] == "CAPABILITY"
+    # Newer imaplib asks for CAPABILITY again after LOGIN; it is a read command too.
+    assert [c for c in sent if c != "CAPABILITY"] == ["LOGIN", "LIST", "STATUS", "EXAMINE",
+                                                      "UID SEARCH", "UID FETCH", "NOOP", "LOGOUT"]
 
 
 WRITE_COMMANDS = ["SELECT", "STORE", "COPY", "MOVE", "EXPUNGE", "DELETE", "APPEND",
@@ -67,8 +70,10 @@ def test_uid_write_subcommands_rejected(server, sub):
     with session(server) as s:
         s.examine("INBOX")
         before = len(server.received)
+        # Call the guarded send path directly: newer imaplib validates uid() arguments itself
+        # and could fail first, which would not test the guard.
         with pytest.raises(ReadOnlyViolation):
-            FakeIMAP.last.uid(sub, "1", "+FLAGS", "(\\Deleted)")
+            FakeIMAP.last._command("UID", sub, "1", "+FLAGS", "(\\Deleted)")
         assert len(server.received) == before
 
 
