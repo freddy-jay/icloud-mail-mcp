@@ -3,20 +3,27 @@
 import email
 import email.policy
 import mimetypes
+import re
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime, timezone
 from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
 from typing import Callable
 
+from .quotes import strip_quoted
 from .readonly_imap import ReadOnlySession, quote
 from .settings import Limits
 
-HEADER_ITEM = "BODY.PEEK[HEADER.FIELDS (DATE FROM TO SUBJECT)]"
+HEADER_ITEM = "BODY.PEEK[HEADER.FIELDS (DATE FROM TO SUBJECT MESSAGE-ID IN-REPLY-TO REFERENCES)]"
 FULL_ITEM = "BODY.PEEK[]"
 # Fixed English names: strftime("%b") depends on the machine locale.
 _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+SENT_FOLDER = "Sent Messages"  # iCloud's name for sent mail
+_MSG_ID = re.compile(r"<[!-;=?-~]+>")  # printable ASCII without < > or space
+_MAX_THREAD_IDS = 20  # keeps the thread SEARCH command short
+_FORWARD_SUBJECT = re.compile(r"^\s*(fwd?|fw|i|wg|tr|rv)\s*:", re.I)
+_REPLY_PREFIX = re.compile(r"^\s*((re|r|aw|sv)\s*:\s*)+", re.I)  # reply prefixes only: "Fwd:" carries meaning
 
 
 class MessageNotFound(Exception):
@@ -51,6 +58,8 @@ class MessageSummary:
     from_: str
     to: str
     subject: str
+    thread_id: str = ""  # Message-ID of the first message in the conversation
+    thread_size: int = 1  # messages in this result list with the same thread_id
 
 
 @dataclass(frozen=True)
@@ -79,6 +88,16 @@ class Message:
     body: str
     truncated: bool
     attachments: list[Attachment]
+    quoted_removed: bool = False  # quoted earlier messages were cut from body
+    folder: str = ""
+
+
+@dataclass(frozen=True)
+class Thread:
+    subject: str
+    participants: list[str]
+    messages: list[Message]  # oldest first
+    truncated: bool  # older messages were left out to respect max_results
 
 
 def _imap_date(d: date) -> str:
@@ -183,6 +202,41 @@ def _attachments(msg) -> list[Attachment]:
     ]
 
 
+def _ids(msg, name: str) -> list[str]:
+    return _MSG_ID.findall(_header(msg, name))
+
+
+def _thread_id(msg) -> str:
+    """Message-ID of the conversation's first message, as far as this message knows."""
+    for ids in (_ids(msg, "References"), _ids(msg, "In-Reply-To"), _ids(msg, "Message-ID")):
+        if ids:
+            return ids[0]
+    return ""
+
+
+def _thread_criteria(msg) -> list[str]:
+    """IMAP SEARCH for every message that is, or refers to, a message in this conversation."""
+    refs = _ids(msg, "References")
+    # Own id, parent and root first, so a long References list cannot push them out.
+    known = list(dict.fromkeys(_ids(msg, "Message-ID") + _ids(msg, "In-Reply-To") + refs[:1] + refs[::-1]))
+    known = known[:_MAX_THREAD_IDS]
+    terms = []
+    for mid in known:
+        terms.append(["HEADER", "Message-ID", quote(mid)])
+        terms.append(["HEADER", "In-Reply-To", quote(mid)])
+    if known:
+        terms.append(["HEADER", "References", quote(_thread_id(msg))])
+    return ["OR"] * (len(terms) - 1) + [x for t in terms for x in t]
+
+
+def _sort_key(m: "Message") -> datetime:
+    try:
+        d = datetime.fromisoformat(m.date)
+    except ValueError:
+        return datetime.min.replace(tzinfo=timezone.utc)
+    return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+
+
 def _parse(raw: bytes):
     return email.message_from_bytes(raw, policy=email.policy.default)
 
@@ -215,8 +269,15 @@ class MailReader:
             msg = _parse(headers[uid])
             summaries.append(MessageSummary(
                 uid, _iso_date(msg), _header(msg, "From"), _header(msg, "To"), _header(msg, "Subject"),
+                _thread_id(msg),
             ))
-        return summaries
+        sizes: dict[str, int] = {}
+        for m in summaries:
+            sizes[m.thread_id] = sizes.get(m.thread_id, 0) + 1
+        return [
+            MessageSummary(m.uid, m.date, m.from_, m.to, m.subject, m.thread_id, sizes[m.thread_id] if m.thread_id else 1)
+            for m in summaries
+        ]
 
     def _fetch(self, folder: str, uid: int):
         with self._session() as s:
@@ -233,9 +294,17 @@ class MailReader:
         part = parts[index]
         return AttachmentData(part.get_filename() or "(unnamed)", _content_type(part), _payload(part))
 
-    def get_message(self, folder: str, uid: int) -> Message:
-        msg = self._fetch(folder, uid)
-        body = _body(msg)
+    def get_message(self, folder: str, uid: int, keep_quoted: bool = False) -> Message:
+        return self._message(self._fetch(folder, uid), folder, uid, keep_quoted)
+
+    def _message(self, msg, folder: str, uid: int, keep_quoted: bool = False) -> Message:
+        body, removed = _body(msg), False
+        # Only replies carry quoted history. A forward (or a new mail) is all content: never cut it.
+        is_reply = bool(_ids(msg, "In-Reply-To")) and not _FORWARD_SUBJECT.match(_header(msg, "Subject"))
+        if not keep_quoted:
+            body = body.strip()
+            if is_reply:
+                body, removed = strip_quoted(body)
         cap = self._limits.max_body_chars
         return Message(
             uid=uid,
@@ -247,4 +316,42 @@ class MailReader:
             body=body[:cap],
             truncated=len(body) > cap,
             attachments=_attachments(msg),
+            quoted_removed=removed,
+            folder=folder,
         )
+
+    def get_thread(self, folder: str, uid: int) -> Thread:
+        """The conversation this message belongs to, from its folder and the Sent folder, oldest first."""
+        cap = self._limits.max_results
+        found: dict[tuple[str, int], object] = {}
+        with self._session() as s:
+            s.examine(folder)
+            raw = s.uid_fetch([uid], FULL_ITEM).get(uid)
+            if raw is None:
+                raise MessageNotFound(f"No message with uid {uid} in {folder}")
+            start = _parse(raw)
+            found[(folder, uid)] = start
+            criteria = _thread_criteria(start)
+            if criteria:
+                folders = [folder]
+                if folder != SENT_FOLDER and SENT_FOLDER in s.list_folders():
+                    folders.append(SENT_FOLDER)
+                for name in folders:
+                    s.examine(name)
+                    uids = sorted(u for u in s.uid_search(criteria) if (name, u) not in found)[-cap:]
+                    if uids:
+                        for u, data in s.uid_fetch(uids, FULL_ITEM).items():
+                            found[(name, u)] = _parse(data)
+        unique: dict[str, tuple] = {}
+        for (name, u), msg in found.items():  # the same mail can sit in two folders: keep the first
+            key = (_ids(msg, "Message-ID") or [f"{name}/{u}"])[0]
+            unique.setdefault(key, (name, u, msg))
+        messages = sorted(
+            (self._message(msg, name, u) for name, u, msg in unique.values()),
+            key=_sort_key,
+        )
+        truncated = len(messages) > cap
+        messages = messages[-cap:]
+        participants = list(dict.fromkeys(m.from_ for m in messages if m.from_))
+        subject = _REPLY_PREFIX.sub("", messages[0].subject) if messages else ""
+        return Thread(subject, participants, messages, truncated)

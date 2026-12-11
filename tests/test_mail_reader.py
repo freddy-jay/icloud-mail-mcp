@@ -16,7 +16,7 @@ from icloud_mail_mcp.mail_reader import (
 )
 from icloud_mail_mcp.settings import Limits
 
-HEADER_ITEM = "BODY.PEEK[HEADER.FIELDS (DATE FROM TO SUBJECT)]"
+from icloud_mail_mcp.mail_reader import HEADER_ITEM  # noqa: E402
 
 
 class FakeSession:

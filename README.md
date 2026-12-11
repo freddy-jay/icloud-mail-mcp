@@ -15,7 +15,7 @@ flowchart LR
 ```
 
 - The server runs on your Mac and talks only to Apple's mail server. Any other connection is blocked.
-- Claude asks for mail through 4 tools: `list_folders`, `search_messages`, `get_message`, `get_attachment`
+- Claude asks for mail through 5 tools: `list_folders`, `search_messages`, `get_message`, `get_thread`, `get_attachment`
   (text, PDF text, images).
 - What Claude reads goes to Anthropic as part of your conversation. Nothing else leaves your Mac.
 - Your app-specific password stays in the macOS Keychain. No mail is stored on disk.

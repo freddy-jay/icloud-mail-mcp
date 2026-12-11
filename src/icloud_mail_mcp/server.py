@@ -106,7 +106,8 @@ def build_server(
         unread_only: bool = False,
     ) -> dict:
         """Search one folder, newest first. sender/recipient match the From/To headers.
-        Dates are YYYY-MM-DD. Text filters are ASCII only."""
+        Dates are YYYY-MM-DD. Text filters are ASCII only. thread_size > 1 means several
+        results belong to one conversation: read it with get_thread instead of one by one."""
         def go():
             filters = SearchFilters(sender, recipient, subject, text, _date(since, "since"),
                                     _date(before, "before"), unread_only)
@@ -114,13 +115,31 @@ def build_server(
         return _run("search_messages", folder, go)
 
     @server.tool(annotations=READ_ONLY)
-    def get_message(folder: str, uid: int) -> dict:
-        """Read one message by folder and uid. Does not mark it as read. Attachments: names and sizes only."""
+    def get_message(folder: str, uid: int, keep_quoted: bool = False) -> dict:
+        """Read one message by folder and uid. Does not mark it as read. Attachments: names and sizes only.
+        Quoted earlier messages are cut from the body (quoted_removed tells you); pass keep_quoted=true
+        for the full text."""
         def go():
-            msg = _jsonable(reader.get_message(folder, uid))
+            msg = _jsonable(reader.get_message(folder, uid, keep_quoted))
             msg["body"] = _untrusted(msg["body"])
             return msg
         return _run("get_message", folder, go)
+
+    @server.tool(annotations=READ_ONLY)
+    def get_thread(folder: str, uid: int) -> dict:
+        """Read the whole conversation a message belongs to, oldest first, including your replies
+        from Sent Messages. Each body holds only that message's new text: quoted earlier messages
+        are cut (quoted_removed tells you). Does not mark anything as read."""
+        def go():
+            thread = reader.get_thread(folder, uid)
+            messages = []
+            for m in thread.messages:
+                msg = _jsonable(m)
+                msg["body"] = _untrusted(msg["body"])
+                messages.append(msg)
+            return {"subject": thread.subject, "participants": thread.participants,
+                    "truncated": thread.truncated, "messages": messages}
+        return _run("get_thread", folder, go)
 
     if settings.attachments:
         @server.tool(annotations=READ_ONLY, structured_output=False)

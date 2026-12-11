@@ -93,7 +93,7 @@ def tools(factory=None, settings=SETTINGS):
 
 def test_tool_list():
     ts = tools()
-    assert sorted(t.name for t in ts) == ["get_attachment", "get_message", "list_folders", "search_messages"]
+    assert sorted(t.name for t in ts) == ["get_attachment", "get_message", "get_thread", "list_folders", "search_messages"]
     for t in ts:
         assert t.annotations.read_only_hint is True
         assert t.annotations.destructive_hint is False
@@ -272,3 +272,26 @@ def test_main_installs_network_guard_first(monkeypatch):
     with pytest.raises(SystemExit):
         server.main()
     assert order == ["guard", "settings"]
+
+
+def test_get_thread_wraps_bodies():
+    r = call(Factory(), "get_thread", {"folder": "INBOX", "uid": 1})
+    assert not r.is_error
+    data = json.loads(r.content[0].text)
+    assert data["subject"] == "Secret subject"
+    assert data["participants"] == ["Secret Sender <secret@x.com>"]
+    (msg,) = data["messages"]
+    assert msg["from"] == "Secret Sender <secret@x.com>" and msg["folder"] == "INBOX"
+    assert msg["body"].startswith("<untrusted-email-content>")
+
+
+def test_get_message_keep_quoted_flag():
+    r = call(Factory(), "get_message", {"folder": "INBOX", "uid": 1, "keep_quoted": True})
+    assert not r.is_error
+    assert json.loads(r.content[0].text)["quoted_removed"] is False
+
+
+def test_search_has_thread_fields():
+    r = call(Factory(), "search_messages")
+    (m,) = json.loads(r.content[0].text)["messages"]
+    assert m["thread_size"] == 1 and "thread_id" in m

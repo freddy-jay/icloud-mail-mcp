@@ -61,8 +61,9 @@ module, including dependencies. Native code that skips Python's socket layer is 
 | Tool | Returns |
 |---|---|
 | `list_folders` | Folder names (Unicode, decoded from IMAP modified UTF-7) and message counts. |
-| `search_messages` | Newest first (highest UID): uid, date, from, to, subject. Filters: sender, recipient, subject, text, since, before, unread_only. |
-| `get_message` | Headers, plain-text body (HTML converted), attachments as index, name, type, size. |
+| `search_messages` | Newest first (highest UID): uid, date, from, to, subject, thread_id, thread_size (results in this list from the same conversation). Filters: sender, recipient, subject, text, since, before, unread_only. |
+| `get_message` | Headers, plain-text body (HTML converted), attachments as index, name, type, size. Quoted earlier messages are cut unless `keep_quoted` is true. |
+| `get_thread` | The conversation a message belongs to, oldest first, from its folder and `Sent Messages` (skipped if your settings deny it). Found with `UID SEARCH HEADER` on Message-ID, In-Reply-To and References (iCloud has no server-side THREAD). Each body holds only that message's new text. Capped at `max_results` messages, newest kept. |
 | `get_attachment` | Text for text files and PDFs, an image for PNG/JPEG/GIF/WebP up to 5 MB. Removed when `attachments.enabled = false`. |
 
 All tools are marked `readOnlyHint=true`, `destructiveHint=false`.
@@ -78,6 +79,8 @@ All tools are marked `readOnlyHint=true`, `destructiveHint=false`.
 ## Known limits
 
 - Search text must be ASCII (`imaplib` sends ASCII only). Dates, flags and folders are not affected.
+- Quote removal is a heuristic (`quotes.py`): it cuts "On ... wrote:" blocks (English, Italian, French, German, Spanish), Outlook header blocks and trailing `>` lines. It runs only on replies (In-Reply-To set, subject not a forward). It never cuts forwarded content or inline replies, and never returns an empty body. A `>` line the sender typed at the end of a reply is cut. `quoted_removed` tells Claude when text was cut.
+- Threads match only messages that carry the conversation's Message-IDs in their headers. A reply from a client that drops `References` and `In-Reply-To` is not found.
 - `get_message` and `get_attachment` download the whole message. iCloud Mail limits message size to 20 MB, which bounds this.
 - Office files (`docx`, `xlsx`), archives and SVG attachments are not read.
 - PDF reading has no time limit. `pypdf` caps decompressed streams at 75 MB and at most 100 pages are read.

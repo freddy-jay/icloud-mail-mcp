@@ -107,6 +107,7 @@ stored by Claude like any other conversation.
 In `~/.config/icloud-mail-mcp/config.toml`:
 
 - `folders.allow` / `folders.deny`: only listed folders (deny wins).
+  `get_thread` also reads your replies from `Sent Messages`; add it to `deny` to stop that.
 - `limits.max_results`, `limits.max_body_chars`: smaller results.
 - `attachments.enabled = false`: removes attachment reading. Claude then sees names and sizes only.
 
