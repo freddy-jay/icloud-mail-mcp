@@ -17,7 +17,7 @@ def run(code: str) -> str:
 
 def test_other_host_lookup_blocked():
     out = run("import socket\ntry:\n    socket.getaddrinfo('example.com', 443)\nexcept PermissionError as e:\n    print('BLOCKED', e)\n")
-    assert "BLOCKED" in out and "example.com" in out
+    assert "BLOCKED Network access blocked: only imap.mail.me.com is allowed, not example.com" in out
 
 
 def test_ip_literal_blocked():
