@@ -1,3 +1,5 @@
+<img src="src/icloud_mail_mcp/logo.svg" alt="" width="96" align="right">
+
 # icloud-mail-mcp
 
 Let the Claude desktop app **read** your iCloud mail on macOS. Read only: it cannot send, delete,

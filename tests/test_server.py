@@ -295,3 +295,14 @@ def test_search_has_thread_fields():
     r = call(Factory(), "search_messages")
     (m,) = json.loads(r.content[0].text)["messages"]
     assert m["thread_size"] == 1 and "thread_id" in m
+
+
+def test_server_icon_is_inline_svg():
+    async def go():
+        async with Client(build_server(SETTINGS, Factory())) as c:
+            return c.server_info
+    info = asyncio.run(go())
+    (icon,) = info.icons
+    assert icon.mime_type == "image/svg+xml"
+    # Inline data URI: no client fetches the icon from the internet.
+    assert icon.src.startswith("data:image/svg+xml;base64,")
