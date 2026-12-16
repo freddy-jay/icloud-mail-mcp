@@ -47,6 +47,35 @@ Needs macOS, [Claude desktop](https://claude.ai/download) and [uv](https://docs.
 
 4. Restart Claude desktop and ask: *"List my mail folders."*
 
+## Run on a Raspberry Pi or Linux
+
+For Claude on your phone, the server must run on a machine that stays on, and Claude reaches it
+over the internet. This changes the privacy picture: read
+[PRIVACY.md, Remote mode](PRIVACY.md#remote-mode-raspberry-pi-or-linux) first.
+
+Linux has no Keychain and no Claude desktop, so `setup` is macOS only. Instead, the server reads
+two environment variables: `ICLOUD_MAIL_ACCOUNT` (your iCloud address) and `ICLOUD_MAIL_PASSWORD`
+(the app-specific password). With no config file, the defaults from [Settings](#settings) apply; a
+config file at `~/.config/icloud-mail-mcp/config.toml` still wins. `ICLOUD_MAIL_PASSWORD` wins over the
+Keychain on any OS, so leave it unset on your Mac.
+
+One way to host it is [self-hosted-mcps](https://github.com/freddy-jay/self-hosted-mcps), which runs
+the server in a Podman pod and publishes it over Tailscale Funnel behind a bearer token:
+
+```bash
+mcps secrets add icloud-mail-mcp --name ICLOUD_MAIL_ACCOUNT
+mcps secrets add icloud-mail-mcp --name ICLOUD_MAIL_PASSWORD
+mcps add freddy-jay/icloud-mail-mcp --public
+mcps token icloud-mail-mcp
+```
+
+`mcps secrets add` asks for each value with hidden input. Then, on
+[claude.ai](https://claude.ai), add a custom connector with the URL from `mcps ls` and the request
+header `Authorization: Bearer <token>`. Connectors added there also work in the Claude mobile app.
+
+Status: the server is tested on Linux (x86_64 and arm64) in CI; the self-hosted-mcps path is not yet
+tested end to end.
+
 ## Settings
 
 `~/.config/icloud-mail-mcp/config.toml` (restart Claude desktop after a change). Settings can only

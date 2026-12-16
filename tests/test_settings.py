@@ -167,3 +167,34 @@ def test_non_utf8_file_is_settings_error(tmp_path):
     p.write_bytes(b'account = "\xff"\n')
     with pytest.raises(SettingsError):
         load_settings(p)
+
+
+def test_account_from_env_without_file(tmp_path, monkeypatch):
+    monkeypatch.setenv("ICLOUD_MAIL_ACCOUNT", "me@icloud.com")
+    s = load_settings(tmp_path / "missing.toml")
+    assert s.account == "me@icloud.com"
+    assert s.folders.deny == frozenset({"Junk", "Deleted Messages"})  # same defaults as setup writes
+    assert s.limits.max_results == 25 and s.attachments is True
+
+
+def test_config_file_wins_over_env(tmp_path, monkeypatch):
+    monkeypatch.setenv("ICLOUD_MAIL_ACCOUNT", "env@icloud.com")
+    s = load_settings(write(tmp_path, 'account = "file@icloud.com"\n'))
+    assert s.account == "file@icloud.com"
+
+
+def test_env_account_is_not_parsed_as_toml(tmp_path, monkeypatch):
+    # Would be valid TOML that raises max_results if it were pasted into the starter config.
+    monkeypatch.setenv("ICLOUD_MAIL_ACCOUNT", 'x"\n[limits]\nmax_results = 200\n#')
+    with pytest.raises(SettingsError, match="plain email address"):
+        load_settings(tmp_path / "missing.toml")
+
+
+def test_no_file_error_mentions_linux(tmp_path):
+    with pytest.raises(SettingsError, match="ICLOUD_MAIL_ACCOUNT"):
+        load_settings(tmp_path / "missing.toml")
+
+
+def test_no_file_no_env_still_fails(tmp_path):
+    with pytest.raises(SettingsError, match="No config file"):
+        load_settings(tmp_path / "missing.toml")

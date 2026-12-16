@@ -102,6 +102,29 @@ stored by Claude like any other conversation.
 - **Other MCP clients.** This project is built and tested for the Claude desktop app. Any other
   client you connect it to sends mail content to that client's own provider.
 
+## Remote mode (Raspberry Pi or Linux)
+
+Everything above describes the default: the server runs on your Mac and only Claude desktop talks
+to it. If you run it on another machine so that Claude on the web or your phone can use it, these
+things change:
+
+| What | Local mode (default) | Remote mode |
+|---|---|---|
+| Who calls the server | Claude desktop on your Mac, over a local pipe | Anthropic's servers, over the internet |
+| Who can reach the server | Nothing: it opens no port | Anyone who has the URL and the bearer token |
+| Where the password lives | macOS Keychain, encrypted | An environment variable on the host. With self-hosted-mcps it is a Podman secret, which is not encrypted at rest unless you configure a secret driver. |
+| Who controls the host | You | You, if it is your own Raspberry Pi. On a rented server, the hosting company can in principle read its disk and memory. |
+| Extra parties | None | Tailscale (with self-hosted-mcps): Funnel relays do not decrypt traffic and TLS ends on your machine ([Tailscale docs](https://tailscale.com/docs/features/tailscale-funnel)), so Tailscale sees connection metadata, not mail. Keep Tailscale up to date. Anthropic stores the bearer token in your connector settings. |
+
+Unchanged: the server is still read-only, its own Python code still connects only to Apple's IMAP
+server (the network guard), and mail still goes to Anthropic only as part of your conversation.
+The gateway in front of the server (for example the self-hosted-mcps gateway) is a separate
+program: the network guard does not cover it.
+
+If the bearer token leaks, anyone can read your mail through the server until you rotate it
+(`mcps token icloud-mail-mcp --rotate`) or revoke the app-specific password at
+[account.apple.com](https://account.apple.com).
+
 ## Limit what Claude can read
 
 In `~/.config/icloud-mail-mcp/config.toml`:

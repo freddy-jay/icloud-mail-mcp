@@ -1,5 +1,6 @@
 """User settings. Read only; settings can only narrow what the tool may read."""
 
+import os
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
@@ -87,12 +88,20 @@ def _limit(table: dict, key: str) -> int:
     return value
 
 
+ACCOUNT_ENV = "ICLOUD_MAIL_ACCOUNT"
+
+
 def load_settings(path: Path | None = None) -> Settings:
+    """Read the config file. Without one, ICLOUD_MAIL_ACCOUNT gives the account and the
+    starter defaults apply (for Linux and containers). A config file always wins."""
     path = path or DEFAULT_CONFIG_PATH
     try:
         data = tomllib.loads(path.read_text())
     except FileNotFoundError:
-        raise SettingsError(f"No config file at {path}. {SETUP_HINT}") from None
+        if not os.environ.get(ACCOUNT_ENV):
+            raise SettingsError(f"No config file at {path}. {SETUP_HINT} (on Linux, set {ACCOUNT_ENV} instead)") from None
+        data = tomllib.loads(STARTER_CONFIG.format(account="placeholder"))
+        data["account"] = os.environ[ACCOUNT_ENV]  # set after parsing: never read as TOML
     except (tomllib.TOMLDecodeError, UnicodeDecodeError) as e:
         raise SettingsError(f"Invalid config file {path}: {e}") from None
     except OSError as e:
@@ -104,6 +113,8 @@ def load_settings(path: Path | None = None) -> Settings:
     account = data.get("account")
     if not isinstance(account, str) or not account.strip():
         raise SettingsError(f"Config needs account = \"you@icloud.com\". {SETUP_HINT}")
+    if any(c.isspace() or c in '"\\' or not c.isprintable() for c in account.strip()):
+        raise SettingsError("account must be a plain email address")
 
     folders = _table(data, "folders", {"allow", "deny"})
     limits = _table(data, "limits", set(_RANGES))

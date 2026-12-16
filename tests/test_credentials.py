@@ -118,3 +118,31 @@ def test_setup_registration_declined(monkeypatch, tmp_path, fake_run):
     monkeypatch.setattr(credentials.getpass, "getpass", lambda _: "pw")
     run_setup()
     assert not desktop_config.CLAUDE_CONFIG_PATH.exists()
+
+
+def test_password_from_env(monkeypatch, fake_run):
+    monkeypatch.setenv("ICLOUD_MAIL_PASSWORD", "env-pw")
+    assert get_password("me@icloud.com") == "env-pw"
+    assert fake_run.calls == []  # Keychain not touched
+
+
+def test_empty_env_password_ignored(monkeypatch, fake_run):
+    monkeypatch.setenv("ICLOUD_MAIL_PASSWORD", "")
+    assert get_password("me@icloud.com") == "pw"
+
+
+def test_no_password_off_macos(monkeypatch, fake_run):
+    monkeypatch.setattr(credentials, "MACOS", False)
+    with pytest.raises(CredentialError, match="ICLOUD_MAIL_PASSWORD"):
+        get_password("me@icloud.com")
+    assert fake_run.calls == []
+
+
+def test_setup_off_macos_explains_env(monkeypatch, tmp_path, fake_run):
+    monkeypatch.setattr(credentials, "MACOS", False)
+    monkeypatch.setattr(credentials, "DEFAULT_CONFIG_PATH", tmp_path / "c.toml")
+    with pytest.raises(SystemExit) as e:
+        run_setup()
+    assert "ICLOUD_MAIL_ACCOUNT" in str(e.value) and "ICLOUD_MAIL_PASSWORD" in str(e.value)
+    assert fake_run.calls == []
+    assert not (tmp_path / "c.toml").exists()

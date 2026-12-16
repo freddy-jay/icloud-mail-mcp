@@ -1,4 +1,7 @@
-"""App-specific password in the macOS login Keychain. The password never goes through Claude."""
+"""The app-specific password: macOS login Keychain, or ICLOUD_MAIL_PASSWORD on Linux.
+
+The password never goes through Claude.
+"""
 
 import getpass
 import os
@@ -9,6 +12,10 @@ from . import desktop_config
 from .settings import DEFAULT_CONFIG_PATH, SETUP_HINT, STARTER_CONFIG
 
 SERVICE = "icloud-mail-mcp"
+PASSWORD_ENV = "ICLOUD_MAIL_PASSWORD"
+MACOS = sys.platform == "darwin"
+LINUX_HINT = ("On Linux, set ICLOUD_MAIL_ACCOUNT and ICLOUD_MAIL_PASSWORD in the server's environment "
+              "(see README, Run on a Raspberry Pi or Linux).")
 
 
 class CredentialError(Exception):
@@ -16,6 +23,11 @@ class CredentialError(Exception):
 
 
 def get_password(account: str) -> str:
+    # The env var is for Linux and containers, where there is no Keychain. If set, it wins.
+    if os.environ.get(PASSWORD_ENV):
+        return os.environ[PASSWORD_ENV]
+    if not MACOS:
+        raise CredentialError(f"No password: {PASSWORD_ENV} is not set. {LINUX_HINT}")
     try:
         result = subprocess.run(
             ["security", "find-generic-password", "-s", SERVICE, "-a", account, "-w"],
@@ -41,7 +53,9 @@ def store_password(account: str, password: str) -> None:
 
 
 def run_setup() -> None:
-    """Interactive setup. The user runs this in a terminal, never Claude."""
+    """Interactive setup on macOS. The user runs this in a terminal, never Claude."""
+    if not MACOS:
+        sys.exit(f"setup is for macOS. {LINUX_HINT}")
     account = input("iCloud mail address: ").strip()
     password = getpass.getpass("App-specific password (input hidden): ").strip()
     if not account or not password:
